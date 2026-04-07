@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "jq -r '.tool_input.file_path // \"\"' | { read -r f; case \"$f\" in *.go) echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"Go source file modified. If this completes or advances a task in requirement.md, remember to: 1) Move the task from Upcoming Tasks to [Unreleased] in CHANGELOG.md with a 1-2 sentence description. 2) Mark it complete in requirement.md. Do this before ending the session.\"}}';; esac; } 2>/dev/null || true",
+            "statusMessage": "Checking task tracker..."
+          }
+        ]
+      }
+    ]
+  }
+}

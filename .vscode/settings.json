@@ -1,0 +1,6 @@
+{
+    "gopls": {
+      "buildFlags": ["-tags=integration"]
+    },
+    "go.testFlags": ["-tags=integration"] 
+  }

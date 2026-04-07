@@ -1,0 +1,97 @@
+# golangci-lint configuration for distributed-messaging-queue
+# Run: golangci-lint run ./...
+# Docs: https://golangci-lint.run/usage/configuration/
+
+version: "2"
+
+run:
+  # Timeout for the full lint run
+  timeout: 5m
+
+  # Target Go version (matches go.mod)
+  go: "1.24"
+
+  # Directories to skip entirely
+  skip-dirs:
+    - vendor
+    - bin
+    - deployments
+
+linters:
+  # Disable the default set and enable only what we want explicitly.
+  # This makes the config self-documenting and avoids surprise breakage on upgrades.
+  default: none
+
+  enable:
+    # --- Correctness ----------------------------------------------------------
+    - errcheck        # Flags unhandled error return values
+    - govet           # Reports suspicious constructs (e.g. printf format mismatches)
+    - staticcheck     # Comprehensive static analysis (SA*, S1*, QF* checks)
+    - gosimple        # Simplification suggestions (subset of staticcheck)
+    - ineffassign     # Detects assignments whose values are never used
+
+    # --- Style & Formatting ---------------------------------------------------
+    - gofmt           # Enforces standard Go formatting
+    - goimports       # Enforces import grouping and formatting
+    - revive          # Flexible Go style linter (replaces golint)
+    - misspell        # Catches common typos in comments and string literals
+
+    # --- Security -------------------------------------------------------------
+    - gosec           # Scans for common security issues (SQL injection, weak crypto, etc.)
+
+    # --- Unused code ----------------------------------------------------------
+    - unparam         # Reports function parameters that always receive the same value
+    - unused          # Reports unused code (types, functions, variables, constants)
+
+    # --- Error handling -------------------------------------------------------
+    - wrapcheck       # Ensures errors from external packages are wrapped with context
+
+    # --- Complexity -----------------------------------------------------------
+    - gocognit        # Cognitive complexity — flags functions that are hard to read
+
+linters-settings:
+  # revive: use defaults but disable the noisy "exported" rule since
+  # we follow Go conventions without enforcing doc comments on everything
+  revive:
+    rules:
+      - name: exported
+        disabled: true
+
+  # gosec: report all issues; exclude test files (test helpers often use
+  # weak random, hardcoded credentials, etc. intentionally)
+  gosec:
+    excludes:
+      - G404  # Use of weak random number generator (math/rand) — acceptable in tests
+
+  # gocognit: allow up to 20 cognitive complexity units per function
+  # (default is 30; 20 is reasonable for a learning project)
+  gocognit:
+    min-complexity: 20
+
+  # errcheck: also check for errors ignored via blank identifier
+  errcheck:
+    check-blank: true
+
+  # goimports: enforce local package grouping separate from stdlib and third-party
+  goimports:
+    local-prefixes: github.com/yourusername/distributed-messaging-queue
+
+issues:
+  # Show all issues from each linter (no cap per linter)
+  max-issues-per-linter: 0
+
+  # Show all instances of the same issue (no deduplication cap)
+  max-same-issues: 0
+
+  # Exclude gosec from test files — test helpers often use insecure patterns intentionally
+  exclude-rules:
+    - path: "_test\\.go"
+      linters:
+        - gosec
+        - wrapcheck   # Test assertions don't need error wrapping
+
+    # Exclude wrapcheck for main packages — top-level entry points log and exit,
+    # they don't need to wrap errors for callers
+    - path: "cmd/"
+      linters:
+        - wrapcheck
