@@ -165,8 +165,11 @@ func (s *QueueStore) CreateQueueWithPartitions(
 
 	created, err := createInTx(ctx, tx, q, makeAssignments)
 	if err != nil {
-		_ = tx.Rollback(ctx)
+		if rbErr := tx.Rollback(ctx); rbErr != nil {
+			return models.Queue{}, fmt.Errorf("CreateQueueWithPartitions rollback failed: %v (cause: %w)", rbErr, err)
+		}
 		return models.Queue{}, err
+	}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
