@@ -42,6 +42,11 @@ type partitionLog struct {
 
 	activeSegment *segment
 
+	// readersMu protects the readers map independently of mu, so that Read
+	// paths can lazily cache a new segmentReader without upgrading to a full
+	// write lock on the entire partitionLog.
+	readersMu sync.Mutex
+
 	// Lazily-opened readers, keyed by segment baseOffset.
 	// The active segment's file is also used here once opened for reading.
 	readers map[int64]*segmentReader
@@ -205,19 +210,23 @@ func (pl *partitionLog) segmentIndexForOffset(offset int64) int {
 }
 
 // openReaderLocked returns (creating if necessary) a segmentReader for the
-// segment starting at base. Must be called with at least a read lock held.
+// segment starting at base. Must be called with at least a read lock held on pl.mu.
 //
-// Note: readers map writes happen under a read lock, which is only safe
-// because we upgrade to a full write when needed. Since we're under RLock
-// here we use a separate mu for the readers map. Rather than complicate the
-// locking, we accept that duplicate readers may be opened briefly under
-// concurrent reads; the last writer wins and both are valid.
+// The readers map is protected by its own readersMu so that concurrent Read
+// calls can populate the cache without needing a full write lock on pl.mu.
+// The file-open and index-build happen outside readersMu to keep the critical
+// section short; a double-check on re-entry handles the race where two
+// goroutines both find the cache cold and both open the same segment.
 func (pl *partitionLog) openReaderLocked(base int64) (*segmentReader, error) {
-	if sr, ok := pl.readers[base]; ok {
+	pl.readersMu.Lock()
+	sr, ok := pl.readers[base]
+	pl.readersMu.Unlock()
+	if ok {
 		return sr, nil
 	}
 
-	// Open a fresh read-only file handle for this segment.
+	// Open a fresh read-only file handle for this segment (outside readersMu
+	// because os.Open and BuildFromSegment can be slow).
 	path := filepath.Join(
 		pl.dataDir, pl.queueName,
 		fmt.Sprintf("partition_%d", pl.partitionIdx),
@@ -234,8 +243,19 @@ func (pl *partitionLog) openReaderLocked(base int64) (*segmentReader, error) {
 		return nil, fmt.Errorf("build index for segment (base=%d): %w", base, err)
 	}
 
-	sr := &segmentReader{file: f, index: idx}
+	sr = &segmentReader{file: f, index: idx}
+
+	pl.readersMu.Lock()
+	// Another goroutine may have won the race; prefer the already-cached reader
+	// and discard the duplicate file handle we just opened.
+	if existing, ok := pl.readers[base]; ok {
+		pl.readersMu.Unlock()
+		_ = f.Close()
+		return existing, nil
+	}
 	pl.readers[base] = sr
+	pl.readersMu.Unlock()
+
 	return sr, nil
 }
 

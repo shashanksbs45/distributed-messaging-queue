@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shashanksbs45/distributed-messaging-queue/internal/models"
@@ -20,23 +21,33 @@ func NewPartitionStore(pool *pgxpool.Pool) *PartitionStore {
 	return &PartitionStore{db: pool}
 }
 
-// CreatePartitions bulk-inserts partition assignment rows for a newly created queue.
-// Called immediately after queue creation; a partial failure leaves orphaned
-// assignments that become visible on the next routing query (which will 503 if
-// primary_broker_id is NULL).  A proper fix is to wrap queue creation +
-// partition assignment in a single database transaction (future work).
+// CreatePartitions bulk-inserts partition assignment rows in a single query.
+// Queue creation uses QueueStore.CreateQueueWithPartitions instead, which wraps
+// the queue insert and these inserts in a single transaction.  This method is
+// retained for other callers that already manage their own transaction boundary.
 func (s *PartitionStore) CreatePartitions(ctx context.Context, assignments []models.PartitionAssignment) error {
-	const query = `
-		INSERT INTO partition_assignments
-		       (queue_id, partition_index, primary_broker_id, replica_broker_ids)
-		VALUES ($1, $2, $3, $4)`
+	if len(assignments) == 0 {
+		return nil
+	}
 
-	for _, a := range assignments {
-		if _, err := s.db.Exec(ctx, query,
-			a.QueueID, a.PartitionIndex, a.PrimaryBrokerID, a.ReplicaBrokerIDs,
-		); err != nil {
-			return fmt.Errorf("CreatePartitions (partition %d): %w", a.PartitionIndex, err)
-		}
+	// Build a single multi-row INSERT rather than one round-trip per partition.
+	// e.g. VALUES ($1,$2,$3,$4), ($5,$6,$7,$8), ...
+	const cols = 4
+	placeholders := make([]string, len(assignments))
+	args := make([]any, 0, len(assignments)*cols)
+
+	for i, a := range assignments {
+		base := i * cols
+		placeholders[i] = fmt.Sprintf("($%d,$%d,$%d,$%d)", base+1, base+2, base+3, base+4)
+		args = append(args, a.QueueID, a.PartitionIndex, a.PrimaryBrokerID, a.ReplicaBrokerIDs)
+	}
+
+	query := `INSERT INTO partition_assignments
+		       (queue_id, partition_index, primary_broker_id, replica_broker_ids) VALUES ` +
+		strings.Join(placeholders, ",")
+
+	if _, err := s.db.Exec(ctx, query, args...); err != nil {
+		return fmt.Errorf("CreatePartitions: %w", err)
 	}
 	return nil
 }

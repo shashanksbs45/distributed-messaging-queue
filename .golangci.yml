@@ -11,17 +11,16 @@ run:
   # Target Go version (matches go.mod)
   go: "1.24"
 
-  # Directories to skip entirely
-  skip-dirs:
-    - vendor
-    - bin
-    - deployments
-
 linters:
   # Disable the default set and enable only what we want explicitly.
   # This makes the config self-documenting and avoids surprise breakage on upgrades.
   default: none
-
+  exclusions:
+    paths:
+      - "^vendor($|/)"
+      - "^bin($|/)"
+      - "^deployments($|/)"
+     
   enable:
     # --- Correctness ----------------------------------------------------------
     - errcheck        # Flags unhandled error return values

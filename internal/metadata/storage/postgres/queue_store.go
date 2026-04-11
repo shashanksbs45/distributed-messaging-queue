@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -21,6 +22,8 @@ type querier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	// Begin opens a transaction; needed for CreateQueueWithPartitions.
+	Begin(ctx context.Context) (pgx.Tx, error)
 }
 
 // QueueStore handles persistence of queue records in PostgreSQL.
@@ -142,6 +145,88 @@ func (s *QueueStore) DeleteQueue(ctx context.Context, name string) error {
 		return models.ErrQueueNotFound
 	}
 	return nil
+}
+
+// CreateQueueWithPartitions atomically inserts a queue row and its partition
+// assignments in a single transaction.  makeAssignments is called with the
+// database-generated queue ID after the queue row is inserted; the returned
+// assignments are inserted within the same transaction.  If makeAssignments
+// returns an error, or any insert fails, the entire transaction is rolled back
+// and no rows are persisted.
+func (s *QueueStore) CreateQueueWithPartitions(
+	ctx context.Context,
+	q models.Queue,
+	makeAssignments func(queueID string) ([]models.PartitionAssignment, error),
+) (models.Queue, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return models.Queue{}, fmt.Errorf("CreateQueueWithPartitions begin tx: %w", err)
+	}
+
+	created, err := createInTx(ctx, tx, q, makeAssignments)
+	if err != nil {
+		_ = tx.Rollback(ctx)
+		return models.Queue{}, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return models.Queue{}, fmt.Errorf("CreateQueueWithPartitions commit: %w", err)
+	}
+	return created, nil
+}
+
+// createInTx performs the queue row insert followed by the partition assignment
+// inserts using an already-open transaction.  It neither commits nor rolls back;
+// that responsibility stays with CreateQueueWithPartitions.
+func createInTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	q models.Queue,
+	makeAssignments func(string) ([]models.PartitionAssignment, error),
+) (models.Queue, error) {
+	const queueQuery = `
+		INSERT INTO queues (name, partition_count, replication_factor, retention_ttl_seconds, dlq_name)
+		VALUES ($1, $2, $3, $4, $5)
+		RETURNING id, name, partition_count, replication_factor, retention_ttl_seconds, dlq_name, created_at`
+
+	var created models.Queue
+	err := tx.QueryRow(ctx, queueQuery,
+		q.Name, q.PartitionCount, q.ReplicationFactor, q.RetentionTTLSeconds, q.DLQName,
+	).Scan(
+		&created.ID, &created.Name, &created.PartitionCount,
+		&created.ReplicationFactor, &created.RetentionTTLSeconds,
+		&created.DLQName, &created.CreatedAt,
+	)
+	if err != nil {
+		if isUniqueViolation(err) {
+			return models.Queue{}, models.ErrQueueAlreadyExists
+		}
+		return models.Queue{}, fmt.Errorf("insert queue: %w", err)
+	}
+
+	assignments, err := makeAssignments(created.ID)
+	if err != nil {
+		return models.Queue{}, err
+	}
+
+	// Build a single multi-row INSERT for all partition assignments.
+	const cols = 4
+	placeholders := make([]string, len(assignments))
+	partArgs := make([]any, 0, len(assignments)*cols)
+	for i, a := range assignments {
+		base := i * cols
+		placeholders[i] = fmt.Sprintf("($%d,$%d,$%d,$%d)", base+1, base+2, base+3, base+4)
+		partArgs = append(partArgs, a.QueueID, a.PartitionIndex, a.PrimaryBrokerID, a.ReplicaBrokerIDs)
+	}
+	partQuery := `INSERT INTO partition_assignments
+		       (queue_id, partition_index, primary_broker_id, replica_broker_ids) VALUES ` +
+		strings.Join(placeholders, ",")
+
+	if _, err := tx.Exec(ctx, partQuery, partArgs...); err != nil {
+		return models.Queue{}, fmt.Errorf("insert partitions: %w", err)
+	}
+
+	return created, nil
 }
 
 // isUniqueViolation reports whether err is a PostgreSQL unique-constraint violation.
