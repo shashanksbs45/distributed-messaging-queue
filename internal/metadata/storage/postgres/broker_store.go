@@ -11,22 +11,22 @@ import (
 	"github.com/shashanksbs45/distributed-messaging-queue/internal/models"
 )
 
-// BrokerStore handles persistence of broker node records in PostgreSQL.
+// brokerStore handles persistence of broker node records in PostgreSQL.
 // Broker rows are created/updated via heartbeats; the healthcheck background
 // job marks brokers unhealthy when heartbeats stop arriving.
-type BrokerStore struct {
+type brokerStore struct {
 	db querier
 }
 
-// NewBrokerStore returns a BrokerStore backed by the given connection pool.
-func NewBrokerStore(pool *pgxpool.Pool) *BrokerStore {
-	return &BrokerStore{db: pool}
+// NewBrokerStore returns a brokerStore backed by the given connection pool.
+func NewBrokerStore(pool *pgxpool.Pool) *brokerStore {
+	return &brokerStore{db: pool}
 }
 
 // UpsertBroker inserts a broker node on its first heartbeat, or updates its
 // address, status ("healthy"), and last_heartbeat_at on subsequent heartbeats.
 // This is the only write path for broker registration.
-func (s *BrokerStore) UpsertBroker(ctx context.Context, b models.BrokerNode) error {
+func (s *brokerStore) UpsertBroker(ctx context.Context, b models.BrokerNode) error {
 	const query = `
 		INSERT INTO broker_nodes (id, address, status, last_heartbeat_at)
 		VALUES ($1, $2, 'healthy', NOW())
@@ -43,7 +43,7 @@ func (s *BrokerStore) UpsertBroker(ctx context.Context, b models.BrokerNode) err
 
 // GetBroker returns a single broker node by its ID.
 // Returns models.ErrBrokerNotFound when no row matches.
-func (s *BrokerStore) GetBroker(ctx context.Context, id string) (models.BrokerNode, error) {
+func (s *brokerStore) GetBroker(ctx context.Context, id string) (models.BrokerNode, error) {
 	const query = `
 		SELECT id, address, status, last_heartbeat_at
 		FROM broker_nodes
@@ -63,7 +63,7 @@ func (s *BrokerStore) GetBroker(ctx context.Context, id string) (models.BrokerNo
 }
 
 // ListBrokers returns all known broker nodes ordered by ID.
-func (s *BrokerStore) ListBrokers(ctx context.Context) ([]models.BrokerNode, error) {
+func (s *brokerStore) ListBrokers(ctx context.Context) ([]models.BrokerNode, error) {
 	const query = `
 		SELECT id, address, status, last_heartbeat_at
 		FROM broker_nodes
@@ -74,7 +74,7 @@ func (s *BrokerStore) ListBrokers(ctx context.Context) ([]models.BrokerNode, err
 
 // ListHealthyBrokers returns only brokers whose status is "healthy".
 // Used by the assignment logic when a new queue is created.
-func (s *BrokerStore) ListHealthyBrokers(ctx context.Context) ([]models.BrokerNode, error) {
+func (s *brokerStore) ListHealthyBrokers(ctx context.Context) ([]models.BrokerNode, error) {
 	const query = `
 		SELECT id, address, status, last_heartbeat_at
 		FROM broker_nodes
@@ -88,16 +88,25 @@ func (s *BrokerStore) ListHealthyBrokers(ctx context.Context) ([]models.BrokerNo
 // more than olderThan ago as "unhealthy". It returns the IDs of all brokers
 // that were just transitioned from healthy → unhealthy so the healthcheck can
 // trigger replica promotion for their partitions.
-func (s *BrokerStore) MarkStaleBrokersUnhealthy(ctx context.Context, olderThan time.Duration) ([]string, error) {
+//
+// olderThan must be positive; a zero or negative value is almost certainly a
+// caller bug and would match every broker (zero → NOW(), negative → future),
+// so the function rejects it outright.
+func (s *brokerStore) MarkStaleBrokersUnhealthy(ctx context.Context, olderThan time.Duration) ([]string, error) {
+	if olderThan <= 0 {
+		return nil, fmt.Errorf("MarkStaleBrokersUnhealthy: olderThan must be positive, got %v", olderThan)
+	}
+
+	// make_interval(secs => $1) accepts a float8, so sub-second precision is
+	// preserved and no string concatenation is needed.
 	const query = `
 		UPDATE broker_nodes
 		SET status = 'unhealthy'
 		WHERE status = 'healthy'
-		  AND last_heartbeat_at < NOW() - ($1 || ' seconds')::INTERVAL
+		  AND last_heartbeat_at < NOW() - make_interval(secs => $1)
 		RETURNING id`
 
-	seconds := int(olderThan.Seconds())
-	rows, err := s.db.Query(ctx, query, seconds)
+	rows, err := s.db.Query(ctx, query, olderThan.Seconds())
 	if err != nil {
 		return nil, fmt.Errorf("MarkStaleBrokersUnhealthy: %w", err)
 	}
@@ -118,7 +127,7 @@ func (s *BrokerStore) MarkStaleBrokersUnhealthy(ctx context.Context, olderThan t
 }
 
 // scanBrokers executes a SELECT query and collects broker rows into a slice.
-func (s *BrokerStore) scanBrokers(ctx context.Context, query string, args ...any) ([]models.BrokerNode, error) {
+func (s *brokerStore) scanBrokers(ctx context.Context, query string, args ...any) ([]models.BrokerNode, error) {
 	rows, err := s.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("broker query: %w", err)

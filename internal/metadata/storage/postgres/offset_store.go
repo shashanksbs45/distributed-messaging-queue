@@ -14,21 +14,21 @@ import (
 // "start from offset 0".
 var ErrOffsetNotFound = errors.New("offset not found")
 
-// OffsetStore persists consumer group offsets in PostgreSQL.
+// offsetStore persists consumer group offsets in PostgreSQL.
 // All methods accept a queue name (not ID) and resolve the queue_id
 // internally via a SQL JOIN, keeping the handler layer free of UUID details.
-type OffsetStore struct {
+type offsetStore struct {
 	db querier
 }
 
-// NewOffsetStore returns an OffsetStore backed by the given connection pool.
-func NewOffsetStore(pool *pgxpool.Pool) *OffsetStore {
-	return &OffsetStore{db: pool}
+// NewOffsetStore returns an offsetStore backed by the given connection pool.
+func NewOffsetStore(pool *pgxpool.Pool) *offsetStore {
+	return &offsetStore{db: pool}
 }
 
 // GetOffset returns the committed offset for (queueName, group, partitionIdx).
 // Returns ErrOffsetNotFound when no row exists yet (consumer has never committed).
-func (s *OffsetStore) GetOffset(ctx context.Context, queueName, group string, partitionIdx int) (int64, error) {
+func (s *offsetStore) GetOffset(ctx context.Context, queueName, group string, partitionIdx int) (int64, error) {
 	const query = `
 		SELECT cgo.committed_offset
 		FROM   consumer_group_offsets cgo
@@ -51,7 +51,7 @@ func (s *OffsetStore) GetOffset(ctx context.Context, queueName, group string, pa
 // CommitOffset upserts the committed offset for (queueName, group, partitionIdx).
 // The queue_id is resolved via a sub-select so the caller only needs the name.
 // A commit is idempotent: re-committing the same offset is a no-op.
-func (s *OffsetStore) CommitOffset(ctx context.Context, queueName, group string, partitionIdx int, offset int64) error {
+func (s *offsetStore) CommitOffset(ctx context.Context, queueName, group string, partitionIdx int, offset int64) error {
 	const query = `
 		INSERT INTO consumer_group_offsets
 		       (queue_id, partition_index, consumer_group, committed_offset)

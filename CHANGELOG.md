@@ -22,6 +22,10 @@ Categories: `Added` · `Changed` · `Fixed` · `Removed`
 
 **Design decision**: `broker_nodes.id` uses the operator-assigned TEXT id (e.g. "broker-0") rather than a DB-generated UUID so that K8s StatefulSet pod names map directly to broker identities without a secondary lookup.
 
+### Fixed — 2026-04-12
+
+- **`MarkStaleBrokersUnhealthy` stale-predicate bug** (`internal/metadata/storage/postgres/broker_store.go`): `int(olderThan.Seconds())` truncated sub-second durations to `0`, making the predicate `last_heartbeat_at < NOW()` and flipping every healthy broker unhealthy on a misconfigured or very short interval. Negative durations produced a future cutoff, silently never marking anything stale. Fixed by: (1) rejecting `olderThan ≤ 0` with an explicit error before touching the DB; (2) replacing the fragile `($1 || ' seconds')::INTERVAL` string-concatenation with `make_interval(secs => $1)` which accepts a `float8` directly, preserving sub-second precision with no string manipulation.
+
 ### Fixed — 2026-04-11
 
 - **`partitionLog` readers map race** (`internal/broker/log/partition_log.go`): `openReaderLocked` wrote to `pl.readers` while the caller held only `pl.mu.RLock()`, which causes a fatal concurrent-map-write panic under parallel `Read` calls. Added `readersMu sync.Mutex` to protect the map independently of `pl.mu`. `openReaderLocked` now uses double-checked locking: fast-path check under `readersMu`, file-open and index-build outside it, then re-check on re-entry to discard any duplicate handle if another goroutine won the race.

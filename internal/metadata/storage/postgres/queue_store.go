@@ -15,7 +15,7 @@ import (
 // pgUniqueViolation is the PostgreSQL SQLSTATE code for unique-constraint violations.
 const pgUniqueViolation = "23505"
 
-// querier is the subset of pgxpool.Pool that QueueStore actually uses.
+// querier is the subset of pgxpool.Pool that queueStore actually uses.
 // Defined here, alongside the code that uses it, so tests can inject a mock
 // without the production type leaking into the interface.
 type querier interface {
@@ -26,22 +26,22 @@ type querier interface {
 	Begin(ctx context.Context) (pgx.Tx, error)
 }
 
-// QueueStore handles persistence of queue records in PostgreSQL.
+// queueStore handles persistence of queue records in PostgreSQL.
 // All methods require a context so callers can enforce deadlines and carry
 // request-scoped values (e.g. trace IDs) through to the database layer.
-type QueueStore struct {
+type queueStore struct {
 	db querier
 }
 
-// NewQueueStore returns a QueueStore backed by the given connection pool.
-func NewQueueStore(pool *pgxpool.Pool) *QueueStore {
-	return &QueueStore{db: pool}
+// NewQueueStore returns a queueStore backed by the given connection pool.
+func NewQueueStore(pool *pgxpool.Pool) *queueStore {
+	return &queueStore{db: pool}
 }
 
 // CreateQueue inserts a new queue row and returns the fully-populated record
 // (including the database-generated ID and created_at timestamp).
 // Returns models.ErrQueueAlreadyExists if the name is already taken.
-func (s *QueueStore) CreateQueue(ctx context.Context, q models.Queue) (models.Queue, error) {
+func (s *queueStore) CreateQueue(ctx context.Context, q models.Queue) (models.Queue, error) {
 	const query = `
 		INSERT INTO queues (name, partition_count, replication_factor, retention_ttl_seconds, dlq_name)
 		VALUES ($1, $2, $3, $4, $5)
@@ -70,7 +70,7 @@ func (s *QueueStore) CreateQueue(ctx context.Context, q models.Queue) (models.Qu
 
 // GetQueue fetches a single queue by name.
 // Returns models.ErrQueueNotFound if no row matches.
-func (s *QueueStore) GetQueue(ctx context.Context, name string) (models.Queue, error) {
+func (s *queueStore) GetQueue(ctx context.Context, name string) (models.Queue, error) {
 	const query = `
 		SELECT id, name, partition_count, replication_factor, retention_ttl_seconds, dlq_name, created_at
 		FROM queues
@@ -97,7 +97,7 @@ func (s *QueueStore) GetQueue(ctx context.Context, name string) (models.Queue, e
 
 // ListQueues returns all queues ordered by creation time (oldest first).
 // Returns an empty slice (not nil) when no queues exist.
-func (s *QueueStore) ListQueues(ctx context.Context) ([]models.Queue, error) {
+func (s *queueStore) ListQueues(ctx context.Context) ([]models.Queue, error) {
 	const query = `
 		SELECT id, name, partition_count, replication_factor, retention_ttl_seconds, dlq_name, created_at
 		FROM queues
@@ -134,7 +134,7 @@ func (s *QueueStore) ListQueues(ctx context.Context) ([]models.Queue, error) {
 // DeleteQueue removes a queue by name. Dependent rows in partition_assignments
 // and consumer_group_offsets are removed automatically via ON DELETE CASCADE.
 // Returns models.ErrQueueNotFound if the queue does not exist.
-func (s *QueueStore) DeleteQueue(ctx context.Context, name string) error {
+func (s *queueStore) DeleteQueue(ctx context.Context, name string) error {
 	const query = `DELETE FROM queues WHERE name = $1`
 
 	tag, err := s.db.Exec(ctx, query, name)
@@ -153,7 +153,7 @@ func (s *QueueStore) DeleteQueue(ctx context.Context, name string) error {
 // assignments are inserted within the same transaction.  If makeAssignments
 // returns an error, or any insert fails, the entire transaction is rolled back
 // and no rows are persisted.
-func (s *QueueStore) CreateQueueWithPartitions(
+func (s *queueStore) CreateQueueWithPartitions(
 	ctx context.Context,
 	q models.Queue,
 	makeAssignments func(queueID string) ([]models.PartitionAssignment, error),

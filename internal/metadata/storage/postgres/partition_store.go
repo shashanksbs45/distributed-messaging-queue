@@ -9,23 +9,23 @@ import (
 	"github.com/shashanksbs45/distributed-messaging-queue/internal/models"
 )
 
-// PartitionStore handles persistence of partition assignment records.
+// partitionStore handles persistence of partition assignment records.
 // Each row maps a (queue, partition_index) pair to a primary broker and
 // zero or more replica brokers.
-type PartitionStore struct {
+type partitionStore struct {
 	db querier
 }
 
-// NewPartitionStore returns a PartitionStore backed by the given connection pool.
-func NewPartitionStore(pool *pgxpool.Pool) *PartitionStore {
-	return &PartitionStore{db: pool}
+// NewPartitionStore returns a partitionStore backed by the given connection pool.
+func NewPartitionStore(pool *pgxpool.Pool) *partitionStore {
+	return &partitionStore{db: pool}
 }
 
 // CreatePartitions bulk-inserts partition assignment rows in a single query.
-// Queue creation uses QueueStore.CreateQueueWithPartitions instead, which wraps
+// Queue creation uses queueStore.CreateQueueWithPartitions instead, which wraps
 // the queue insert and these inserts in a single transaction.  This method is
 // retained for other callers that already manage their own transaction boundary.
-func (s *PartitionStore) CreatePartitions(ctx context.Context, assignments []models.PartitionAssignment) error {
+func (s *partitionStore) CreatePartitions(ctx context.Context, assignments []models.PartitionAssignment) error {
 	if len(assignments) == 0 {
 		return nil
 	}
@@ -54,7 +54,7 @@ func (s *PartitionStore) CreatePartitions(ctx context.Context, assignments []mod
 
 // ListPartitions returns all partition assignments for a queue, ordered by
 // partition index.  Used by the healthcheck when demoting a failed primary.
-func (s *PartitionStore) ListPartitions(ctx context.Context, queueID string) ([]models.PartitionAssignment, error) {
+func (s *partitionStore) ListPartitions(ctx context.Context, queueID string) ([]models.PartitionAssignment, error) {
 	const query = `
 		SELECT queue_id, partition_index, primary_broker_id, replica_broker_ids
 		FROM partition_assignments
@@ -86,7 +86,7 @@ func (s *PartitionStore) ListPartitions(ctx context.Context, queueID string) ([]
 // ListPartitionsByPrimaryBroker returns all partition assignments whose primary
 // broker matches brokerID.  Called by the healthcheck to find which partitions
 // need a new primary after a broker failure.
-func (s *PartitionStore) ListPartitionsByPrimaryBroker(ctx context.Context, brokerID string) ([]models.PartitionAssignment, error) {
+func (s *partitionStore) ListPartitionsByPrimaryBroker(ctx context.Context, brokerID string) ([]models.PartitionAssignment, error) {
 	const query = `
 		SELECT queue_id, partition_index, primary_broker_id, replica_broker_ids
 		FROM partition_assignments
@@ -117,7 +117,7 @@ func (s *PartitionStore) ListPartitionsByPrimaryBroker(ctx context.Context, brok
 // PromoteReplica promotes newPrimaryID to primary for the given partition and
 // removes it from the replica_broker_ids list to keep the sets disjoint.
 // Called by the healthcheck when the current primary is detected as unhealthy.
-func (s *PartitionStore) PromoteReplica(ctx context.Context, queueID string, partitionIdx int, newPrimaryID string) error {
+func (s *partitionStore) PromoteReplica(ctx context.Context, queueID string, partitionIdx int, newPrimaryID string) error {
 	const query = `
 		UPDATE partition_assignments
 		SET primary_broker_id  = $3,
@@ -141,7 +141,7 @@ func (s *PartitionStore) PromoteReplica(ctx context.Context, queueID string, par
 // every partition in the named queue.  A single SQL query joins queues,
 // partition_assignments, and broker_nodes so the caller receives ready-to-use
 // HTTP addresses without additional lookups.
-func (s *PartitionStore) GetRoutingForQueue(ctx context.Context, queueName string) ([]models.PartitionRouting, error) {
+func (s *partitionStore) GetRoutingForQueue(ctx context.Context, queueName string) ([]models.PartitionRouting, error) {
 	// The subquery resolves replica IDs to addresses in one pass using
 	// a correlated ARRAY() constructor.  Replicas whose broker row has been
 	// deleted (e.g. decommissioned) are silently omitted.

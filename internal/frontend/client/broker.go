@@ -7,7 +7,15 @@ import (
 	"fmt"
 	"net/http"
 	"time"
+
+	"github.com/shashanksbs45/distributed-messaging-queue/internal/models"
 )
+
+// BrokerReadResponse is the JSON body returned by the broker's read endpoint.
+type BrokerReadResponse struct {
+	Messages   []models.Message `json:"messages"`
+	NextOffset int64            `json:"next_offset"`
+}
 
 // BrokerAppendRequest is the JSON body sent to a broker's append endpoint.
 // Payload must be base64-encoded; the broker decodes it before writing to the
@@ -85,4 +93,44 @@ func (c *BrokerClient) Append(
 		return BrokerAppendResponse{}, fmt.Errorf("decode broker response: %w", err)
 	}
 	return appendResp, nil
+}
+
+// Read fetches a batch of messages from a broker partition.
+// brokerAddr is a full base URL, e.g. "http://broker-0:8081".
+// fromOffset is the first offset to return; maxCount caps the batch size.
+func (c *BrokerClient) Read(
+	ctx context.Context,
+	brokerAddr, queue string,
+	partitionIdx int,
+	fromOffset int64,
+	maxCount int,
+) (BrokerReadResponse, error) {
+	url := fmt.Sprintf("%s/internal/v1/partitions/%s/%d/messages?from_offset=%d&max=%d",
+		brokerAddr, queue, partitionIdx, fromOffset, maxCount)
+
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return BrokerReadResponse{}, fmt.Errorf("build broker read request: %w", err)
+	}
+
+	resp, err := c.httpClient.Do(httpReq)
+	if err != nil {
+		return BrokerReadResponse{}, fmt.Errorf("broker read: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		var errBody struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&errBody)
+		return BrokerReadResponse{}, fmt.Errorf("broker returned HTTP %d: %s", resp.StatusCode, errBody.Message)
+	}
+
+	var readResp BrokerReadResponse
+	if err := json.NewDecoder(resp.Body).Decode(&readResp); err != nil {
+		return BrokerReadResponse{}, fmt.Errorf("decode broker read response: %w", err)
+	}
+	return readResp, nil
 }

@@ -22,13 +22,13 @@ var queueCols = []string{
 	"retention_ttl_seconds", "dlq_name", "created_at",
 }
 
-// newTestStore creates a QueueStore wired to a fresh pgxmock pool.
+// newTestStore creates a queueStore wired to a fresh pgxmock pool.
 // The returned mock is used to set expectations and verify them at the end of each test.
-func newTestStore(t *testing.T) (*QueueStore, pgxmock.PgxPoolIface) {
+func newTestStore(t *testing.T) (*queueStore, pgxmock.PgxPoolIface) {
 	t.Helper()
 	mock, err := pgxmock.NewPool()
 	require.NoError(t, err, "pgxmock.NewPool should not fail")
-	return &QueueStore{db: mock}, mock
+	return &queueStore{db: mock}, mock
 }
 
 // sampleQueue returns a Queue value ready to pass to CreateQueue.

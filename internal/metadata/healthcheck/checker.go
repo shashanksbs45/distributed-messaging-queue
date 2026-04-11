@@ -9,14 +9,14 @@ import (
 	"github.com/shashanksbs45/distributed-messaging-queue/internal/models"
 )
 
-// BrokerStore is the subset of postgres.BrokerStore used by the Checker.
+// BrokerStore is the subset of the postgres broker store used by the Checker.
 // Defined here, alongside the code that uses it, per project conventions.
 type BrokerStore interface {
 	MarkStaleBrokersUnhealthy(ctx context.Context, olderThan time.Duration) ([]string, error)
 	GetBroker(ctx context.Context, id string) (models.BrokerNode, error)
 }
 
-// PartitionStore is the subset of postgres.PartitionStore used by the Checker.
+// PartitionStore is the subset of the postgres partition store used by the Checker.
 type PartitionStore interface {
 	ListPartitionsByPrimaryBroker(ctx context.Context, brokerID string) ([]models.PartitionAssignment, error)
 	PromoteReplica(ctx context.Context, queueID string, partitionIdx int, newPrimaryID string) error
