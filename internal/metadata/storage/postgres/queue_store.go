@@ -170,7 +170,6 @@ func (s *QueueStore) CreateQueueWithPartitions(
 		}
 		return models.Queue{}, err
 	}
-	}
 
 	if err := tx.Commit(ctx); err != nil {
 		return models.Queue{}, fmt.Errorf("CreateQueueWithPartitions commit: %w", err)
