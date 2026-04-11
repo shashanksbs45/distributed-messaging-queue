@@ -48,7 +48,7 @@ func main() {
 	offsetStore := postgres.NewOffsetStore(pool)
 
 	// Instantiate handlers.
-	queueHandler := handler.NewQueueHandler(queueStore, brokerStore, partitionStore, logger)
+	queueHandler := handler.NewQueueHandler(queueStore, brokerStore, logger)
 	heartbeatHandler := handler.NewHeartbeatHandler(brokerStore, logger)
 	routingHandler := handler.NewRoutingHandler(partitionStore, logger)
 	offsetHandler := handler.NewOffsetHandler(offsetStore, logger)

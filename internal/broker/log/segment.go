@@ -129,21 +129,17 @@ func (s *segment) Append(_ context.Context, payload []byte) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("encode record at offset %d: %w", offset, err)
 	}
-	fmt.Println("------------------------here")
 	if _, err := s.file.Write(encoded); err != nil {
 		return 0, fmt.Errorf("write record at offset %d: %w", offset, err)
 	}
-
 	s.size += int64(len(encoded))
 	s.nextOffset++
-	fmt.Println("------------------------s.nextOffset", s.nextOffset)
 
 	if s.syncMode == "sync" {
 		if err := s.file.Sync(); err != nil {
 			return 0, fmt.Errorf("sync segment after offset %d: %w", offset, err)
 		}
 	}
-
 	return offset, nil
 }
 

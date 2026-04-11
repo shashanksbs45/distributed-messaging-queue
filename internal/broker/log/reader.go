@@ -1,9 +1,12 @@
 package log
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"math"
 	"os"
 
 	"github.com/shashanksbs45/distributed-messaging-queue/internal/models"
@@ -36,39 +39,29 @@ func NewSegmentReader(f *os.File, idx *offsetIndex) SegmentReader {
 
 // ReadFrom implements SegmentReader.
 func (r *segmentReader) ReadFrom(_ context.Context, fromOffset int64, maxCount int) ([]models.Message, error) {
-	info, err := r.file.Stat()
-	if err != nil {
-		return nil, fmt.Errorf("stat segment: %w", err)
-	}
-	fileSize := info.Size()
-	if fileSize == 0 {
-		return nil, ErrOffsetOutOfRange
-	}
-
 	// Seek to the nearest indexed position at or before fromOffset.
 	startByte, _ := r.index.Lookup(fromOffset)
 
-	remaining := fileSize - startByte
-	if remaining <= 0 {
-		return nil, ErrOffsetOutOfRange
-	}
+	// Stream records from startByte using a buffered reader so we never load
+	// the entire remaining segment (up to 64 MB) into memory at once.
+	// io.NewSectionReader uses ReadAt underneath, which is safe for concurrent
+	// ReadFrom calls on the same file handle.
+	sr := io.NewSectionReader(r.file, startByte, math.MaxInt64)
+	br := bufio.NewReaderSize(sr, 64*1024)
 
-	buf := make([]byte, remaining)
-	if _, err := r.file.ReadAt(buf, startByte); err != nil {
-		return nil, fmt.Errorf("read segment: %w", err)
-	}
-
-	pos := 0
 	found := false
 	var msgs []models.Message
 
-	for pos < len(buf) && len(msgs) < maxCount {
-		rec, consumed, err := DecodeRecord(buf[pos:])
+	for len(msgs) < maxCount {
+		rec, err := DecodeRecordFrom(br)
 		if err != nil {
-			break
+			if errors.Is(err, ErrInsufficientData) {
+				break // clean end of records or truncated tail
+			}
+			return nil, fmt.Errorf("read segment record: %w", err)
 		}
 
-		// If we have passed fromOffset without a match, the offset doesn't exist.
+		// Passed fromOffset without finding it — the offset doesn't exist.
 		if !found && rec.Offset > fromOffset {
 			return nil, ErrOffsetOutOfRange
 		}
@@ -83,8 +76,6 @@ func (r *segmentReader) ReadFrom(_ context.Context, fromOffset int64, maxCount i
 				Payload: rec.Payload,
 			})
 		}
-
-		pos += consumed
 	}
 
 	if !found {

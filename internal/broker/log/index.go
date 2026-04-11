@@ -1,7 +1,9 @@
 package log
 
 import (
-	"fmt"
+	"bufio"
+	"io"
+	"math"
 	"os"
 )
 
@@ -60,32 +62,27 @@ func (idx *offsetIndex) Lookup(offset int64) (int64, bool) {
 
 // BuildFromSegment scans f from byte 0, decodes every Record, and populates
 // the index with one entry per record. The index is cleared before scanning.
+// Records are decoded sequentially through a buffered reader so the full
+// segment file is never loaded into memory at once.
 func (idx *offsetIndex) BuildFromSegment(f *os.File) error {
-	info, err := f.Stat()
-	if err != nil {
-		return fmt.Errorf("stat segment for index build: %w", err)
-	}
-	fileSize := info.Size()
-	if fileSize == 0 {
-		return nil
-	}
-
-	buf := make([]byte, fileSize)
-	if _, err := f.ReadAt(buf, 0); err != nil {
-		return fmt.Errorf("read segment for index build: %w", err)
-	}
-
 	idx.entries = idx.entries[:0] // clear before repopulating
 
+	// io.NewSectionReader uses ReadAt, so it starts at byte 0 regardless of
+	// the file's current seek position (which may be at EOF after a write pass).
+	sr := io.NewSectionReader(f, 0, math.MaxInt64)
+	br := bufio.NewReaderSize(sr, 64*1024)
 	pos := int64(0)
-	for int(pos) < len(buf) {
-		rec, consumed, err := DecodeRecord(buf[pos:])
+
+	for {
+		rec, err := DecodeRecordFrom(br)
 		if err != nil {
-			// Partial write at tail — stop here.
+			// ErrInsufficientData at a clean EOF or truncated tail — stop here.
+			// ErrCorruptRecord also stops scanning; the good entries already added
+			// are still usable for reads up to this point.
 			break
 		}
 		idx.Add(rec.Offset, pos)
-		pos += int64(consumed)
+		pos += int64(sizeFixed + len(rec.Payload))
 	}
 	return nil
 }

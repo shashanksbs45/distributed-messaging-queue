@@ -14,7 +14,14 @@ import (
 // QueueStorer is the persistence interface required by QueueHandler.
 // Defined here, alongside the code that uses it, per project conventions.
 type QueueStorer interface {
-	CreateQueue(ctx context.Context, q models.Queue) (models.Queue, error)
+	// CreateQueueWithPartitions atomically inserts the queue row and all of its
+	// partition assignments.  makeAssignments is called with the database-assigned
+	// queue ID; if it or any insert fails the transaction is rolled back.
+	CreateQueueWithPartitions(
+		ctx context.Context,
+		q models.Queue,
+		makeAssignments func(queueID string) ([]models.PartitionAssignment, error),
+	) (models.Queue, error)
 	GetQueue(ctx context.Context, name string) (models.Queue, error)
 	ListQueues(ctx context.Context) ([]models.Queue, error)
 	DeleteQueue(ctx context.Context, name string) error
@@ -26,24 +33,18 @@ type BrokerLister interface {
 	ListHealthyBrokers(ctx context.Context) ([]models.BrokerNode, error)
 }
 
-// PartitionCreator persists the partition assignments produced by the assigner.
-type PartitionCreator interface {
-	CreatePartitions(ctx context.Context, assignments []models.PartitionAssignment) error
-}
-
 // QueueHandler handles HTTP requests for queue lifecycle operations on the
 // Metadata Service internal API (/internal/v1/queues).
 type QueueHandler struct {
-	store      QueueStorer
-	brokers    BrokerLister
-	partitions PartitionCreator
-	logger     *slog.Logger
+	store   QueueStorer
+	brokers BrokerLister
+	logger  *slog.Logger
 }
 
 // NewQueueHandler creates a QueueHandler.
-// brokers and partitions are used to assign broker nodes when a queue is created.
-func NewQueueHandler(store QueueStorer, brokers BrokerLister, partitions PartitionCreator, logger *slog.Logger) *QueueHandler {
-	return &QueueHandler{store: store, brokers: brokers, partitions: partitions, logger: logger}
+// brokers is used to assign broker nodes to partitions when a queue is created.
+func NewQueueHandler(store QueueStorer, brokers BrokerLister, logger *slog.Logger) *QueueHandler {
+	return &QueueHandler{store: store, brokers: brokers, logger: logger}
 }
 
 // RegisterRoutes attaches the handler methods to the provided Gin router group.
@@ -73,10 +74,9 @@ type errorResponse struct {
 // Create handles POST /internal/v1/queues.
 // Called by the Frontend Service when a client creates a new queue.
 //
-// After persisting the queue, it:
-//  1. Lists healthy brokers.
-//  2. Computes round-robin partition assignments via the assignment package.
-//  3. Persists the assignments.
+// It lists healthy brokers, validates that enough exist for the requested
+// replication factor, then delegates to the store which atomically inserts
+// the queue row and all partition assignments in a single transaction.
 //
 // Responds 201 on success, 409 on duplicate name, 503 when no brokers are
 // available to satisfy the queue's replication factor.
@@ -96,30 +96,8 @@ func (h *QueueHandler) Create(c *gin.Context) {
 
 	ctx := c.Request.Context()
 
-	created, err := h.store.CreateQueue(ctx, models.Queue{
-		Name:                req.Name,
-		PartitionCount:      req.PartitionCount,
-		ReplicationFactor:   req.ReplicationFactor,
-		RetentionTTLSeconds: req.RetentionTTLSeconds,
-		DLQName:             req.DLQName,
-	})
-	if err != nil {
-		if errors.Is(err, models.ErrQueueAlreadyExists) {
-			c.JSON(http.StatusConflict, errorResponse{
-				Code:    "QUEUE_ALREADY_EXISTS",
-				Message: "a queue with this name already exists",
-			})
-			return
-		}
-		h.logger.ErrorContext(ctx, "create queue failed", "queue", req.Name, "error", err)
-		c.JSON(http.StatusInternalServerError, errorResponse{
-			Code:    "INTERNAL_ERROR",
-			Message: "internal server error",
-		})
-		return
-	}
-
-	// Assign broker nodes to each partition using round-robin placement.
+	// Resolve broker topology before opening a transaction so we can return
+	// a clear 503 without touching the database when brokers are unavailable.
 	brokers, err := h.brokers.ListHealthyBrokers(ctx)
 	if err != nil {
 		h.logger.ErrorContext(ctx, "list brokers failed during queue creation",
@@ -130,22 +108,38 @@ func (h *QueueHandler) Create(c *gin.Context) {
 		})
 		return
 	}
-
-	assignments, err := assignment.Assign(created.ID, req.PartitionCount, req.ReplicationFactor, brokers)
-	if err != nil {
-		// Not enough brokers to satisfy the replication factor.
-		h.logger.WarnContext(ctx, "broker assignment failed",
-			"queue", req.Name, "error", err)
+	if len(brokers) < req.ReplicationFactor {
+		h.logger.WarnContext(ctx, "not enough brokers for replication factor",
+			"queue", req.Name, "brokers", len(brokers), "replication_factor", req.ReplicationFactor)
 		c.JSON(http.StatusServiceUnavailable, errorResponse{
 			Code:    "NO_HEALTHY_BROKER",
-			Message: err.Error(),
+			Message: "not enough healthy brokers to satisfy the requested replication factor",
 		})
 		return
 	}
 
-	if err := h.partitions.CreatePartitions(ctx, assignments); err != nil {
-		h.logger.ErrorContext(ctx, "create partitions failed",
-			"queue", req.Name, "error", err)
+	created, err := h.store.CreateQueueWithPartitions(
+		ctx,
+		models.Queue{
+			Name:                req.Name,
+			PartitionCount:      req.PartitionCount,
+			ReplicationFactor:   req.ReplicationFactor,
+			RetentionTTLSeconds: req.RetentionTTLSeconds,
+			DLQName:             req.DLQName,
+		},
+		func(queueID string) ([]models.PartitionAssignment, error) {
+			return assignment.Assign(queueID, req.PartitionCount, req.ReplicationFactor, brokers)
+		},
+	)
+	if err != nil {
+		if errors.Is(err, models.ErrQueueAlreadyExists) {
+			c.JSON(http.StatusConflict, errorResponse{
+				Code:    "QUEUE_ALREADY_EXISTS",
+				Message: "a queue with this name already exists",
+			})
+			return
+		}
+		h.logger.ErrorContext(ctx, "create queue failed", "queue", req.Name, "error", err)
 		c.JSON(http.StatusInternalServerError, errorResponse{
 			Code:    "INTERNAL_ERROR",
 			Message: "internal server error",
