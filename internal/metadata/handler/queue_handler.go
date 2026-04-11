@@ -90,6 +90,13 @@ func (h *QueueHandler) Create(c *gin.Context) {
 		return
 	}
 
+	if req.RetentionTTLSeconds < 0 {
+		c.JSON(http.StatusBadRequest, errorResponse{
+			Code:    "INVALID_REQUEST",
+			Message: "retention_ttl_seconds must be >= 0",
+		})
+		return
+	}
 	if req.RetentionTTLSeconds == 0 {
 		req.RetentionTTLSeconds = 86400 // default: 24 h
 	}
