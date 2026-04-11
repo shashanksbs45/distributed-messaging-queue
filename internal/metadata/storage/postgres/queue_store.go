@@ -209,6 +209,9 @@ func createInTx(
 		return models.Queue{}, err
 	}
 
+	if len(assignments) == 0 {
+		return created, nil
+	}
 	// Build a single multi-row INSERT for all partition assignments.
 	const cols = 4
 	placeholders := make([]string, len(assignments))
