@@ -72,9 +72,9 @@ func main() {
 	// Health endpoint: checks DB connectivity so liveness probes work correctly.
 	r.GET("/health", func(c *gin.Context) {
 		if err := pool.Ping(c.Request.Context()); err != nil {
+			logger.Warn("database healthcheck failed", "error", err)
 			c.JSON(http.StatusServiceUnavailable, gin.H{
 				"status": "unhealthy",
-				"error":  err.Error(),
 			})
 			return
 		}

@@ -18,6 +18,10 @@ import (
 type BrokerLogConfig struct {
 	SegmentMaxBytes int64
 	SyncMode        string // "sync" | "async"
+	// IndexIntervalBytes controls the sparse index density per segment.
+	// 0 means dense (one entry per record). > 0 means one entry per ~N bytes.
+	// See DefaultIndexIntervalBytes for the recommended production value.
+	IndexIntervalBytes int64
 }
 
 // PartitionLog manages the full lifecycle of one queue partition's log:
@@ -121,22 +125,36 @@ func (pl *partitionLog) Append(ctx context.Context, msg *models.Message) (int64,
 	return offset, nil
 }
 
-// rotate closes the active segment and opens a new one at the next offset.
+// rotate opens a new segment then retires the current active one.
 // Must be called with pl.mu held for writing.
+//
+// The replacement segment is opened before the current one is closed so that a
+// failure (e.g. disk full, permission error) leaves the partition in a usable
+// state: the old segment is still open and subsequent Append calls continue to
+// work, albeit on a segment that is slightly over the size limit.
+//
+// If the old-segment close fails after the new segment is already open, the
+// error is discarded: the new segment is ready for writes, the old segment's
+// data is already on disk, and failing the rotation at that point would cause
+// Append to return an error for a message that was actually committed.  The
+// orphaned file descriptor will be released when the process exits or when the
+// OS reclaims it.
 func (pl *partitionLog) rotate() error {
 	nextBase := pl.activeSegment.NextOffset()
 
-	if err := pl.activeSegment.Close(); err != nil {
-		return fmt.Errorf("close segment before rotate: %w", err)
-	}
-	// The closed segment's reader (if cached) remains valid; its file handle was
-	// opened separately via openReaderLocked, so closing the writer doesn't
-	// invalidate it.
-
+	// Open the replacement segment first.  If this fails the active segment is
+	// still open and usable; the caller sees a rotation error but the partition
+	// remains functional.
 	newSeg, err := OpenSegment(pl.dataDir, pl.queueName, pl.partitionIdx, nextBase, pl.cfg.SyncMode)
 	if err != nil {
 		return fmt.Errorf("open new segment at base %d: %w", nextBase, err)
 	}
+
+	// Retire the old writer.  The cached reader (if any) for this segment
+	// opened its own file handle via openReaderLocked, so closing the writer
+	// handle here does not affect ongoing reads.
+	_ = pl.activeSegment.Close() // non-fatal; see function comment above
+
 	pl.activeSegment = newSeg
 	pl.baseOffsets = append(pl.baseOffsets, nextBase)
 	return nil
@@ -237,7 +255,7 @@ func (pl *partitionLog) openReaderLocked(base int64) (*segmentReader, error) {
 		return nil, fmt.Errorf("open segment for reading (base=%d): %w", base, err)
 	}
 
-	idx := &offsetIndex{}
+	idx := newOffsetIndex(pl.cfg.IndexIntervalBytes)
 	if err := idx.BuildFromSegment(f); err != nil {
 		_ = f.Close()
 		return nil, fmt.Errorf("build index for segment (base=%d): %w", base, err)

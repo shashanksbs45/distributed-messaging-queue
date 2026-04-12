@@ -58,6 +58,11 @@ type BrokerConfig struct {
 	// Whether to fsync log writes before ACK-ing: sync | async (LOG_SYNC_MODE).
 	LogSyncMode string
 
+	// Byte interval between sparse index entries per segment (LOG_INDEX_INTERVAL_BYTES).
+	// 0 = dense (one entry per record). Default 4096 keeps index memory bounded
+	// while limiting forward-scan distance to roughly one interval per read.
+	LogIndexIntervalBytes int64
+
 	// URL of the Metadata Service for heartbeat registration (METADATA_SERVICE_ADDR).
 	MetadataServiceAddr string
 
@@ -99,6 +104,7 @@ func LoadBroker() BrokerConfig {
 		DataDir:                  getEnv("DATA_DIR", "/var/data/dmq/broker-0"),
 		LogSegmentMaxBytes:       getEnvInt64("LOG_SEGMENT_MAX_BYTES", 67108864), // 64 MB
 		LogSyncMode:              getEnv("LOG_SYNC_MODE", "sync"),
+		LogIndexIntervalBytes:    getEnvInt64("LOG_INDEX_INTERVAL_BYTES", 4096),
 		MetadataServiceAddr:      getEnv("METADATA_SERVICE_ADDR", "http://localhost:8090"),
 		HeartbeatIntervalSeconds: getEnvInt("HEARTBEAT_INTERVAL_SECONDS", 5),
 		LogLevel:                 getEnv("LOG_LEVEL", "info"),

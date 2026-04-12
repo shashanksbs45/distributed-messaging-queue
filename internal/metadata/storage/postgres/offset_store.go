@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/shashanksbs45/distributed-messaging-queue/internal/models"
 )
 
 // ErrOffsetNotFound is returned when no committed offset exists yet for a
@@ -68,7 +69,7 @@ func (s *offsetStore) CommitOffset(ctx context.Context, queueName, group string,
 	}
 	// RowsAffected == 0 means the queue name didn't match any row.
 	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("CommitOffset: queue %q not found", queueName)
+		return fmt.Errorf("CommitOffset: %w", models.ErrQueueNotFound)
 	}
 	return nil
 }

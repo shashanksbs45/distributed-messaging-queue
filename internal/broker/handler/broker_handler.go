@@ -355,8 +355,9 @@ func (h *BrokerHandler) getOrCreateLog(queue string, partitionIdx int) (log.Part
 	}
 
 	pl, err := log.OpenPartitionLog(h.cfg.DataDir, queue, partitionIdx, log.BrokerLogConfig{
-		SegmentMaxBytes: h.cfg.LogSegmentMaxBytes,
-		SyncMode:        h.cfg.LogSyncMode,
+		SegmentMaxBytes:    h.cfg.LogSegmentMaxBytes,
+		SyncMode:           h.cfg.LogSyncMode,
+		IndexIntervalBytes: h.cfg.LogIndexIntervalBytes,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("open partition log %s: %w", key, err)
