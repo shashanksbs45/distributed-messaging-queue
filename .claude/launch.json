@@ -1,0 +1,36 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "Frontend Service",
+      "runtimeExecutable": "go",
+      "runtimeArgs": ["run", "./cmd/frontend"],
+      "port": 8080
+    },
+    {
+      "name": "Metadata Service",
+      "runtimeExecutable": "go",
+      "runtimeArgs": ["run", "./cmd/metadata"],
+      "port": 8090
+    },
+    {
+      "name": "Broker Node (broker-0)",
+      "runtimeExecutable": "go",
+      "runtimeArgs": ["run", "./cmd/broker"],
+      "port": 8081
+    },
+    {
+      "name": "PostgreSQL",
+      "runtimeExecutable": "docker",
+      "runtimeArgs": [
+        "run", "--rm",
+        "-e", "POSTGRES_USER=dmq",
+        "-e", "POSTGRES_PASSWORD=secret",
+        "-e", "POSTGRES_DB=dmq",
+        "-p", "5432:5432",
+        "postgres:16-alpine"
+      ],
+      "port": 5432
+    }
+  ]
+}
