@@ -48,7 +48,12 @@ func Start(ctx context.Context, cfg config.BrokerConfig, logger *slog.Logger) {
 
 // send POSTs a single heartbeat to url. It uses ctx for cancellation so the
 // outbound HTTP call is also cancelled cleanly on shutdown.
+var heartbeatHTTPClient = &http.Client{Timeout: 3 * time.Second}
+
 func send(ctx context.Context, url, brokerID, addr string) error {
+	reqCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+
 	body, err := json.Marshal(map[string]string{
 		"broker_id": brokerID,
 		"address":   addr,
@@ -57,13 +62,13 @@ func send(ctx context.Context, url, brokerID, addr string) error {
 		return fmt.Errorf("marshal heartbeat body: %w", err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("build heartbeat request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := heartbeatHTTPClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("send heartbeat: %w", err)
 	}
