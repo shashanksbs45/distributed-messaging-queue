@@ -221,7 +221,10 @@ func createInTx(
 	for i, a := range assignments {
 		base := i * cols
 		placeholders[i] = fmt.Sprintf("($%d,$%d,$%d,$%d)", base+1, base+2, base+3, base+4)
-		partArgs = append(partArgs, a.QueueID, a.PartitionIndex, a.PrimaryBrokerID, a.ReplicaBrokerIDs)
+		if a.QueueID != "" && a.QueueID != created.ID {
+			return models.Queue{}, fmt.Errorf("insert partitions: mismatched queue_id %q (expected %q)", a.QueueID, created.ID)
+		}
+		partArgs = append(partArgs, created.ID, a.PartitionIndex, a.PrimaryBrokerID, a.ReplicaBrokerIDs)
 	}
 	partQuery := `INSERT INTO partition_assignments
 		       (queue_id, partition_index, primary_broker_id, replica_broker_ids) VALUES ` +
